@@ -11,7 +11,7 @@ RUN case "$TARGETPLATFORM" in \
     esac \
  && rustup target add "$target" \
  && if [ "$target" = aarch64-unknown-linux-gnu ] && [ "$(uname -m)" != aarch64 ]; then \
-      apt-get update && apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu && \
+      apt-get update && apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross && \
       export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc; \
     fi \
  && cargo build --locked --release --target "$target" \
