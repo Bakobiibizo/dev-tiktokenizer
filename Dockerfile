@@ -1,32 +1,26 @@
-# Tiktokenizer Proxy
-# Pure Rust service using tiktoken_rs - no backend subprocess needed
-
-FROM rust:1.83-bookworm AS builder
-
+# syntax=docker/dockerfile:1.7
+FROM --platform=$BUILDPLATFORM rust:1.83-bookworm AS builder
+ARG TARGETPLATFORM
 WORKDIR /build
-COPY Cargo.toml ./
+COPY Cargo.toml Cargo.lock build.rs ./
 COPY src ./src
-RUN cargo build --release
+RUN case "$TARGETPLATFORM" in \
+      linux/amd64) target=x86_64-unknown-linux-gnu ;; \
+      linux/arm64) target=aarch64-unknown-linux-gnu ;; \
+      *) echo "unsupported TARGETPLATFORM=$TARGETPLATFORM" >&2; exit 1 ;; \
+    esac \
+ && rustup target add "$target" \
+ && if [ "$target" = aarch64-unknown-linux-gnu ] && [ "$(uname -m)" != aarch64 ]; then \
+      apt-get update && apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu && \
+      export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc; \
+    fi \
+ && cargo build --locked --release --target "$target" \
+ && cp "target/$target/release/dev-tiktokenizer" /build/dev-tiktokenizer
 
-# Runtime image
 FROM debian:bookworm-slim
-
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
-
-WORKDIR /app
-
-# Copy Rust binary
-COPY --from=builder /build/target/release/dev-tiktokenizer /app/proxy
-
-# Environment defaults
-ENV API_HOST=0.0.0.0
-ENV API_PORT=7105
-ENV DEFAULT_TOKENIZER_MODEL=cl100k_base
-ENV DEFAULT_EMBEDDING_MODEL=text-embedding-ada-002
-ENV PRELOAD=true
-
+RUN useradd --system --uid 10001 --no-create-home tokenizer
+COPY --from=builder /build/dev-tiktokenizer /app/dev-tiktokenizer
+USER 10001:10001
+ENV API_HOST=0.0.0.0 API_PORT=7105 DEFAULT_ENCODING=cl100k_base RUST_LOG=info
 EXPOSE 7105
-
-CMD ["/app/proxy"]
+ENTRYPOINT ["/app/dev-tiktokenizer"]

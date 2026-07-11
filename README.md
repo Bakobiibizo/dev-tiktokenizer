@@ -1,25 +1,61 @@
 # dev-tiktokenizer
 
-Development workspace for the tokenizer proxy.
+A small, deterministic HTTP service around `tiktoken-rs`. It exposes explicit
+encoding contracts, bounded single and batch tokenization, and lossless Unicode
+decode operations without a Python or GPU runtime.
 
-## Requirements
-- Docker
-- Built/tested on **aarch64**. For x86_64, use a matching base image tag and rebuild locally.
+## API contract
 
-## Build
+The stable API is `/v1`. Responses identify both the API version and the exact
+`tiktoken-rs` crate version at `GET /v1`. Supported encodings are
+`cl100k_base`, `o200k_base`, `p50k_base`, `p50k_edit`, `r50k_base`, and `gpt2`
+(an alias for `r50k_base`). Unknown names are rejected; they are never silently
+replaced by the default.
+
 ```bash
-docker build -t inference/tiktokenizer:local .
+cargo run
+curl -s http://127.0.0.1:7105/v1/tokenize \
+  -H 'content-type: application/json' \
+  -d '{"input":"hello world","encoding":"cl100k_base"}'
+
+curl -s http://127.0.0.1:7105/v1/tokenize/batch \
+  -H 'content-type: application/json' \
+  -d '{"inputs":["hello","こんにちは🌍"]}'
+
+curl -s http://127.0.0.1:7105/v1/decode \
+  -H 'content-type: application/json' \
+  -d '{"ids":[15339,1917],"encoding":"cl100k_base"}'
 ```
 
-## Run (standalone)
+Tokenization returns token IDs and a count. It intentionally does not label
+individual tokens as UTF-8 strings: a BPE token can contain only part of a
+Unicode code point. `/v1/decode` is the lossless text boundary.
+
+`GET /health` reports process liveness and `GET /ready` reports tokenizer
+readiness. When `API_KEY` is set, every route requires
+`Authorization: Bearer <key>`.
+
+## Configuration
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `API_HOST` | `127.0.0.1` | Bind address; safe for local development |
+| `API_PORT` | `7105` | Listen port |
+| `DEFAULT_ENCODING` | `cl100k_base` | Encoding used when omitted |
+| `API_KEY` | unset | Optional bearer authentication |
+| `MAX_INPUT_BYTES` | `1048576` | Maximum UTF-8 bytes per input |
+| `MAX_BATCH_ITEMS` | `128` | Maximum inputs in one batch |
+| `MAX_BODY_BYTES` | `2097152` | Maximum JSON request body |
+
+## Containers and development
+
 ```bash
-docker run -d -p 7105:7105 inference/tiktokenizer:local
+API_KEY='replace-me' docker compose up --build -d
+cargo fmt --check
+cargo clippy --all-targets --all-features -- -D warnings
+cargo test --locked
 ```
 
-## Run with docker-compose (root of repo)
-```bash
-docker compose up tiktokenizer
-```
-
-## Notes
-- Exposes API_PORT default 7105 (see docker-compose)
+The production image runs as an unprivileged user with no shell-time setup.
+The Dockerfile and CI build both `linux/amd64` and `linux/arm64`; no accelerator
+is required. Compose publishes only to loopback unless `PUBLISHED_HOST` is set.
